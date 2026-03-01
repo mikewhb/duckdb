@@ -198,6 +198,13 @@ void DBConfig::RegisterArrowExtension(const ArrowTypeExtension &extension) const
 	arrow_extensions->type_to_info[type_info].push_back(extension_info);
 }
 
+void DBConfig::RegisterArrowExtensionAlias(const LogicalType &alias_type,
+                                           const ArrowExtensionMetadata &target_info) const {
+	lock_guard<mutex> l(arrow_extensions->lock);
+	const TypeInfo type_info(alias_type);
+	arrow_extensions->type_to_info[type_info].push_back(target_info);
+}
+
 ArrowTypeExtension GetArrowExtensionInternal(
     unordered_map<ArrowExtensionMetadata, ArrowTypeExtension, HashArrowTypeExtension> &type_extensions,
     ArrowExtensionMetadata info) {

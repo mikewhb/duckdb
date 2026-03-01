@@ -94,6 +94,11 @@ public:
 
 	static unique_ptr<ArrowType> GetArrowLogicalType(DBConfig &config, ArrowSchema &schema);
 
+	//! Thread-local DBConfig access for extension GetType callbacks that need
+	//! to recursively resolve children (e.g., GeoArrow struct/list types).
+	DUCKDB_API static void SetCurrentDBConfig(DBConfig *config);
+	DUCKDB_API static DBConfig *GetCurrentDBConfig();
+
 	bool HasExtension() const;
 
 	ArrowArrayPhysicalType GetPhysicalType() const;

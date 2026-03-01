@@ -347,12 +347,22 @@ LogicalType ArrowType::GetDuckType(bool use_dictionary) const {
 			auto &child_name = StructType::GetChildName(type, i);
 			new_children.emplace_back(std::make_pair(child_name, child.GetDuckType(true)));
 		}
-		return LogicalType::STRUCT(std::move(new_children));
+		auto result = LogicalType::STRUCT(std::move(new_children));
+		// Preserve type alias (e.g., POINT_2D, BOX_2D) if the original type has one.
+		if (type.HasAlias()) {
+			result.SetAlias(type.GetAlias());
+		}
+		return result;
 	}
 	case LogicalTypeId::LIST: {
 		auto &list_info = type_info->Cast<ArrowListInfo>();
 		auto &child = list_info.GetChild();
-		return LogicalType::LIST(child.GetDuckType(true));
+		auto result = LogicalType::LIST(child.GetDuckType(true));
+		// Preserve type alias (e.g., LINESTRING_2D, POLYGON_2D) if the original type has one.
+		if (type.HasAlias()) {
+			result.SetAlias(type.GetAlias());
+		}
+		return result;
 	}
 	case LogicalTypeId::MAP: {
 		auto &list_info = type_info->Cast<ArrowListInfo>();
@@ -388,6 +398,16 @@ unique_ptr<ArrowType> ArrowType::GetArrowLogicalType(DBConfig &config, ArrowSche
 	return arrow_type;
 }
 
+static thread_local DBConfig *tls_current_dbconfig = nullptr;
+
+void ArrowType::SetCurrentDBConfig(DBConfig *config) {
+	tls_current_dbconfig = config;
+}
+
+DBConfig *ArrowType::GetCurrentDBConfig() {
+	return tls_current_dbconfig;
+}
+
 bool ArrowType::HasExtension() const {
 	return extension_data.get() != nullptr;
 }
@@ -411,8 +431,19 @@ unique_ptr<ArrowType> ArrowType::GetTypeFromSchema(DBConfig &config, ArrowSchema
 		auto extension_info = schema_metadata.GetExtensionInfo(string(format));
 		if (config.HasArrowExtension(extension_info)) {
 			auto extension = config.GetArrowExtension(extension_info);
+			// Make DBConfig accessible to extension GetType callbacks that need
+			// to recursively resolve children (e.g., GeoArrow struct/list types).
+			ArrowType::SetCurrentDBConfig(&config);
 			arrow_type = extension.GetType(schema, schema_metadata);
-			arrow_type->extension_data = extension.GetTypeExtension();
+			ArrowType::SetCurrentDBConfig(nullptr);
+			auto ext_data = extension.GetTypeExtension();
+			// Only set extension_data if the extension has conversion callbacks.
+			// Zero-copy extensions (e.g., GeoArrow struct/list types) return an
+			// ArrowType with the correct DuckDB type already set, and setting
+			// extension_data would override it with the primary registered type.
+			if (ext_data && (ext_data->arrow_to_duckdb || ext_data->duckdb_to_arrow)) {
+				arrow_type->extension_data = std::move(ext_data);
+			}
 		}
 	}
 
@@ -429,7 +460,14 @@ ArrowTypeExtensionData::GetExtensionTypes(ClientContext &context, const vector<L
 	const auto &db_config = DBConfig::GetConfig(context);
 	for (idx_t i = 0; i < duckdb_types.size(); i++) {
 		if (db_config.HasArrowExtension(duckdb_types[i])) {
-			extension_types.insert({i, db_config.GetArrowExtension(duckdb_types[i]).GetTypeExtension()});
+			auto ext_data = db_config.GetArrowExtension(duckdb_types[i]).GetTypeExtension();
+			// Only include extensions that have conversion callbacks.
+			// Zero-copy extensions (e.g., GeoArrow struct/list types) don't need
+			// type override in ArrowAppender - they use the original DuckDB type
+			// directly for initialization and append.
+			if (ext_data && (ext_data->arrow_to_duckdb || ext_data->duckdb_to_arrow)) {
+				extension_types.insert({i, std::move(ext_data)});
+			}
 		}
 	}
 	return extension_types;

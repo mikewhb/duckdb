@@ -328,6 +328,11 @@ public:
 	DUCKDB_API bool HasArrowExtension(const LogicalType &type) const;
 	DUCKDB_API bool HasArrowExtension(ArrowExtensionMetadata info) const;
 	DUCKDB_API void RegisterArrowExtension(const ArrowTypeExtension &extension) const;
+	//! Register an additional DuckDB type alias for an existing ArrowTypeExtension.
+	//! This allows multiple DuckDB types (e.g., POINT_2D, POINT_3D, POINT_4D) to
+	//! share the same canonical extension (e.g., geoarrow.point).
+	DUCKDB_API void RegisterArrowExtensionAlias(const LogicalType &alias_type,
+	                                            const ArrowExtensionMetadata &target_info) const;
 
 	bool operator==(const DBConfig &other);
 	bool operator!=(const DBConfig &other);
